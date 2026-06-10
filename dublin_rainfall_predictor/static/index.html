@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dublin Rainfall Predictor</title>
+
+  <link rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"
+    crossorigin=""></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #111827;
+      --surface:  #1f2937;
+      --border:   #374151;
+      --accent:   #38bdf8;
+      --accent2:  #818cf8;
+      --text:     #e2e8f0;
+      --muted:    #6b7280;
+      --green:    #4ade80;
+      --yellow:   #facc15;
+      --red:      #f87171;
+    }
+
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    header {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      z-index: 1000;
+    }
+    header h1 { font-size: 1.1rem; color: var(--accent); letter-spacing: .02em; }
+    header p  { font-size: .78rem; color: var(--muted); margin-top: 2px; }
+
+    .status-badge {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: rgba(255,255,255,.06);
+      font-size: .75rem;
+      white-space: nowrap;
+    }
+    .status-badge.live  { color: var(--green); }
+    .status-badge.warn  { color: var(--yellow); }
+    .status-badge.error { color: var(--red); }
+    .pulse {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: blink 1.8s ease-in-out infinite;
+    }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.25} }
+
+    /* ── Layout ── */
+    .layout { flex: 1; display: flex; overflow: hidden; }
+    #map { flex: 1; }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      width: 360px;
+      flex-shrink: 0;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+    }
+    .panel {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .panel-title {
+      font-size: .7rem;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+
+    /* ── Location card ── */
+    .loc-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: .82rem;
+    }
+    .loc-grid .key  { color: var(--muted); }
+    .loc-grid .val  { color: var(--text); font-weight: 500; }
+    .hint {
+      font-size: .8rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 10px 0 4px;
+    }
+
+    /* ── Chart ── */
+    .chart-wrap { position: relative; height: 200px; margin-top: 4px; }
+
+    /* ── Stats grid ── */
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .stat {
+      background: rgba(255,255,255,.04);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .stat .s-label { font-size: .68rem; color: var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+    .stat .s-value { font-size: 1.5rem; font-weight: 700; color: var(--accent); line-height: 1.1; margin-top: 3px; }
+    .stat .s-unit  { font-size: .68rem; color: var(--muted); }
+    .stat.peak .s-value { color: var(--accent2); }
+
+    /* ── Radar panel ── */
+    .radar-meta { font-size: .75rem; color: var(--muted); margin-top: 6px; }
+
+    /* ── Button ── */
+    .btn {
+      width: 100%;
+      padding: 8px 0;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: .82rem;
+      font-weight: 600;
+      background: var(--accent);
+      color: #0c1a27;
+      transition: background .15s;
+    }
+    .btn:hover  { background: #67d4fa; }
+    .btn:active { background: #22a8d8; }
+    .btn:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; }
+
+    /* ── Legend ── */
+    .legend { display: flex; flex-direction: column; gap: 5px; }
+    .legend-row { display: flex; align-items: center; gap: 8px; font-size: .78rem; color: var(--muted); }
+    .swatch { width: 22px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+
+    /* ── Demo mode banner ── */
+    #demo-banner {
+      display: none;
+      background: #78350f;
+      color: #fef3c7;
+      font-size: .75rem;
+      text-align: center;
+      padding: 5px 12px;
+      letter-spacing: .03em;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Dublin Rainfall Predictor</h1>
+    <p>Click any 1 km² cell in Dublin county to generate a 4-hour forecast</p>
+  </div>
+  <span id="badge" class="status-badge warn">
+    <span class="pulse"></span> Connecting…
+  </span>
+</header>
+
+<div id="demo-banner">
+  DEMO MODE — displaying synthetic radar data (Met Éireann API unreachable)
+</div>
+
+<div class="layout">
+  <div id="map"></div>
+
+  <div class="sidebar">
+    <!-- Location -->
+    <div class="panel">
+      <div class="panel-title">Selected Location</div>
+      <div id="loc-hint" class="hint">Click the map to select a 1 km² area</div>
+      <div id="loc-grid" class="loc-grid" style="display:none">
+        <span class="key">Latitude</span>  <span class="val" id="lv-lat">—</span>
+        <span class="key">Longitude</span> <span class="val" id="lv-lon">—</span>
+        <span class="key">Grid cell</span> <span class="val" id="lv-cell">—</span>
+      </div>
+    </div>
+
+    <!-- Forecast chart -->
+    <div class="panel">
+      <div class="panel-title">4-Hour Forecast</div>
+      <div id="fc-hint" class="hint">Select a location on the map</div>
+      <div id="fc-content" style="display:none">
+        <div class="chart-wrap"><canvas id="fc-chart"></canvas></div>
+        <div class="stats">
+          <div class="stat">
+            <div class="s-label">Total Rain</div>
+            <div class="s-value" id="sv-total">—</div>
+            <div class="s-unit">mm over 4 h</div>
+          </div>
+          <div class="stat peak">
+            <div class="s-label">Peak Rate</div>
+            <div class="s-value" id="sv-peak">—</div>
+            <div class="s-unit">mm / h</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Radar -->
+    <div class="panel">
+      <div class="panel-title">Radar Overlay</div>
+      <button id="btn-refresh" class="btn">Refresh Radar</button>
+      <div class="radar-meta" id="radar-ts"></div>
+    </div>
+
+    <!-- Legend -->
+    <div class="panel">
+      <div class="panel-title">Intensity Scale</div>
+      <div class="legend">
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(100,200,255,.6)"></div>
+          &lt; 0.5 mm/h &mdash; Drizzle
+        </div>
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(50,120,255,.73)"></div>
+          0.5&ndash;1 mm/h &mdash; Light
+        </div>
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(50,200,50,.80)"></div>
+          1&ndash;2 mm/h &mdash; Moderate
+        </div>
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(200,230,0,.84)"></div>
+          2&ndash;5 mm/h &mdash; Heavy
+        </div>
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(255,160,0,.88)"></div>
+          5&ndash;10 mm/h &mdash; Very Heavy
+        </div>
+        <div class="legend-row">
+          <div class="swatch" style="background:rgba(255,30,30,.94)"></div>
+          &gt; 10 mm/h &mdash; Extreme
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ── Constants ──────────────────────────────────────────────────────────────
+const DUBLIN = [53.349, -6.260];
+// 1 km in degrees at 53°N (approximate)
+const KM_LAT = 1 / 111.0;
+const KM_LON = 1 / (111.0 * Math.cos(53.3 * Math.PI / 180));
+
+// ── Map setup ──────────────────────────────────────────────────────────────
+const map = L.map('map', {
+  center: DUBLIN,
+  zoom: 11,
+  zoomControl: true,
+});
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; <a href="https://openstreetmap.org">OSM</a> &copy; <a href="https://carto.com">CARTO</a>',
+  subdomains: 'abcd',
+  maxZoom: 19,
+}).addTo(map);
+
+// Dublin county outline
+L.rectangle([[53.0, -6.75], [53.75, -5.9]], {
+  color: 'rgba(56,189,248,.5)', weight: 1.5, fill: false, dashArray: '6 5',
+}).addTo(map);
+
+// ── State ──────────────────────────────────────────────────────────────────
+let selectedCell  = null;   // L.Rectangle for the selected 1 km² cell
+let radarLayer    = null;   // L.ImageOverlay for radar
+let chart         = null;
+
+// ── Chart ──────────────────────────────────────────────────────────────────
+function buildChart() {
+  const ctx = document.getElementById('fc-chart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        label: 'Rain rate (mm/h)',
+        data: [],
+        borderColor: '#38bdf8',
+        backgroundColor: 'rgba(56,189,248,.10)',
+        fill: true,
+        tension: 0.35,
+        pointRadius: 0,
+        pointHoverRadius: 5,
+        borderWidth: 2,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 350 },
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: {
+          ticks: { color: '#6b7280', maxTicksLimit: 7, font: { size: 10 } },
+          grid:  { color: 'rgba(255,255,255,.04)' },
+        },
+        y: {
+          min: 0,
+          ticks: { color: '#6b7280', font: { size: 10 } },
+          grid:  { color: 'rgba(255,255,255,.04)' },
+          title: { display: true, text: 'mm/h', color: '#6b7280', font: { size: 10 } },
+        },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#1f2937',
+          titleColor: '#38bdf8',
+          bodyColor: '#cbd5e1',
+          borderColor: '#374151',
+          borderWidth: 1,
+          callbacks: {
+            label: ctx => ` ${ctx.parsed.y.toFixed(2)} mm/h`,
+          },
+        },
+      },
+    },
+  });
+}
+
+// ── Status badge ───────────────────────────────────────────────────────────
+function setBadge(state, text) {
+  const el = document.getElementById('badge');
+  el.className = `status-badge ${state}`;
+  el.innerHTML = `<span class="pulse"></span> ${text}`;
+}
+
+// ── Radar overlay ──────────────────────────────────────────────────────────
+async function refreshRadar() {
+  const btn = document.getElementById('btn-refresh');
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  setBadge('warn', 'Fetching radar…');
+
+  try {
+    const res = await fetch('/api/radar-overlay');
+    if (!res.ok) throw new Error(await res.text());
+    const { image, bounds, timestamp } = await res.json();
+
+    if (radarLayer) map.removeLayer(radarLayer);
+    radarLayer = L.imageOverlay(`data:image/png;base64,${image}`, bounds, {
+      opacity: 0.60,
+      interactive: false,
+    }).addTo(map);
+
+    const d = new Date(timestamp);
+    document.getElementById('radar-ts').textContent =
+      `Last update: ${d.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' })}`;
+
+    setBadge('live', 'Radar live');
+  } catch (err) {
+    setBadge('warn', 'Radar error');
+    document.getElementById('radar-ts').textContent = `Error: ${err.message}`;
+    console.error('[radar]', err);
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'Refresh Radar';
+}
+
+// ── Prediction ─────────────────────────────────────────────────────────────
+async function runPrediction(lat, lon) {
+  setBadge('warn', 'Computing…');
+  try {
+    const res = await fetch('/api/predict', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ lat, lon }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || res.statusText);
+    }
+    const data = await res.json();
+    renderForecast(data);
+
+    if (data.demo_mode) {
+      document.getElementById('demo-banner').style.display = 'block';
+    }
+
+    setBadge('live', 'Forecast ready');
+  } catch (err) {
+    setBadge('error', err.message.slice(0, 40));
+    console.error('[predict]', err);
+  }
+}
+
+function renderForecast(data) {
+  document.getElementById('fc-hint').style.display    = 'none';
+  document.getElementById('fc-content').style.display = 'block';
+
+  // Build x-axis labels: show "Now", then HH:MM every 30 min
+  const labels = data.timestamps.map((t, i) => {
+    if (i === 0) return 'Now';
+    const d = new Date(t);
+    const mm = d.getMinutes();
+    if (mm % 30 !== 0 && i !== data.timestamps.length - 1) return '';
+    return `${String(d.getHours()).padStart(2,'0')}:${String(mm).padStart(2,'0')}`;
+  });
+
+  const rain = data.rainfall_mm_h;
+
+  chart.data.labels                  = labels;
+  chart.data.datasets[0].data        = rain;
+
+  // Colour gradient: blue → red based on max intensity
+  const peak = Math.max(...rain);
+  chart.data.datasets[0].borderColor = peak >= 5 ? '#f87171'
+    : peak >= 2 ? '#facc15'
+    : '#38bdf8';
+  chart.update();
+
+  document.getElementById('sv-total').textContent = data.total_accumulation_mm.toFixed(1);
+  document.getElementById('sv-peak').textContent  = data.peak_rate_mm_h.toFixed(1);
+
+  // Update grid cell display
+  document.getElementById('lv-cell').textContent =
+    `row ${data.grid_cell.row}, col ${data.grid_cell.col}`;
+}
+
+// ── Map click → select 1 km² cell ─────────────────────────────────────────
+map.on('click', async e => {
+  const { lat, lng } = e.latlng;
+
+  // Snap to 1 km grid
+  const sLat = Math.round(lat / KM_LAT) * KM_LAT;
+  const sLon = Math.round(lng / KM_LON) * KM_LON;
+
+  // Draw cell rectangle
+  if (selectedCell) map.removeLayer(selectedCell);
+  selectedCell = L.rectangle(
+    [[sLat - KM_LAT / 2, sLon - KM_LON / 2],
+     [sLat + KM_LAT / 2, sLon + KM_LON / 2]],
+    { color: '#facc15', weight: 2, fillColor: '#facc15', fillOpacity: 0.12 },
+  ).addTo(map);
+
+  // Update sidebar location info
+  document.getElementById('loc-hint').style.display = 'none';
+  document.getElementById('loc-grid').style.display = 'grid';
+  document.getElementById('lv-lat').textContent  = `${sLat.toFixed(4)}°N`;
+  document.getElementById('lv-lon').textContent  = `${sLon.toFixed(4)}°E`;
+  document.getElementById('lv-cell').textContent = 'computing…';
+
+  await runPrediction(sLat, sLon);
+});
+
+// ── Init ───────────────────────────────────────────────────────────────────
+document.getElementById('btn-refresh').addEventListener('click', refreshRadar);
+setInterval(refreshRadar, 5 * 60 * 1000);
+
+buildChart();
+refreshRadar();
+</script>
+</body>
+</html>
